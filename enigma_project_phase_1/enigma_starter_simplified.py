@@ -1,7 +1,7 @@
-"""Student starter: simplified three-rotor Enigma I simulator.
+"""Completed simplified three-rotor Enigma I simulator for Phase 1.
 
-All rotor ring settings are fixed at A. Implement TODOs 1-8; do not add
-ring-setting controls. Only Python 3.10+ and its standard library are needed.
+All rotor ring settings are fixed at A; this implementation intentionally
+has no ring-setting controls. Only Python 3.10+ and the standard library are needed.
 
 How to use the examples in these docstrings
 --------------------------------------------
@@ -18,8 +18,7 @@ Run the more thorough public tests with:
 
     python -m unittest -v test_enigma_public_simplified.py
 
-IMPORTANT: The doctests for unimplemented TODOs will FAIL at first. That is
-expected! Work through TODOs progressively, rerunning doctest as you go.
+The implementation is complete. The doctests and unit tests should pass.
 """
 
 ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -65,12 +64,6 @@ def _uppercase_ascii_letter(letter):
         raise ValueError("Expected one uppercase letter A-Z")
     return letter.upper()
 
-def _validate_signal(signal):
-    """Ensure a contact signal is an integer index in 0..25."""
-    if isinstance(signal, bool) or not isinstance(signal, int) or not 0 <= signal < 26:
-        raise ValueError("Signal index must be an integer from 0 to 25")
-    return signal
-
 
 def _permutation(wiring):
     """Validate a wiring string and convert it to a permutation of 0..25.
@@ -100,6 +93,13 @@ def _permutation(wiring):
     if not isinstance(wiring, str) or len(wiring) != 26 or set(wiring) != set(ALPHABET):
         raise ValueError("Wiring must be a permutation of A-Z")
     return tuple(_index(letter) for letter in wiring)
+
+
+def _validate_signal(signal):
+    """Ensure a contact signal is an integer index in 0..25."""
+    if isinstance(signal, bool) or not isinstance(signal, int) or not 0 <= signal < 26:
+        raise ValueError("Signal index must be an integer from 0 to 25")
+    return signal
 
 
 class Plugboard:
@@ -353,9 +353,11 @@ class Reflector:
             ...
             ValueError: Reflector must pair different contacts reciprocally
         """
-        # TODO 5: Build self._mapping using _permutation(wiring).
-        # Reject any map with map[i] == i or map[map[i]] != i.
-        raise NotImplementedError("TODO 5: Reflector.__init__")
+        mapping = _permutation(wiring)
+        for i, paired in enumerate(mapping):
+            if paired == i or mapping[paired] != i:
+                raise ValueError("Reflector must pair different contacts reciprocally")
+        self._mapping = mapping
 
     def reflect(self, signal):
         """Return the contact paired with the integer ``signal`` index.
@@ -367,8 +369,7 @@ class Reflector:
             >>> (reflector.reflect(0), reflector.reflect(24))
             (24, 0)
         """
-        # TODO 5: Return the mapped integer (0..25).
-        raise NotImplementedError("TODO 5: Reflector.reflect")
+        return self._mapping[_validate_signal(signal)]
 
 
 class EnigmaMachine:
@@ -395,8 +396,13 @@ class EnigmaMachine:
             >>> machine.positions
             'ADU'
         """
-        # TODO 6: Reject duplicate rotor names and store each component.
-        raise NotImplementedError("TODO 6: EnigmaMachine.__init__")
+        if len({left.name, middle.name, right.name}) != 3:
+            raise ValueError("Rotors must have distinct names")
+        self._left = left
+        self._middle = middle
+        self._right = right
+        self._reflector = reflector
+        self._plugboard = plugboard
 
     @property
     def positions(self):
@@ -406,8 +412,7 @@ class EnigmaMachine:
             >>> make_machine(positions="BFX").positions
             'BFX'
         """
-        # TODO 6: Return L-M-R window letters, for example 'ADU'.
-        raise NotImplementedError("TODO 6: EnigmaMachine.positions")
+        return f"{self._left.position}{self._middle.position}{self._right.position}"
 
     def set_positions(self, letters):
         """Reset all rotor windows to the three letters supplied.
@@ -427,8 +432,12 @@ class EnigmaMachine:
             >>> machine.positions  # Invalid input must not change positions.
             'ADU'
         """
-        # TODO 6: Validate all three letters FIRST, then reset positions.
-        raise NotImplementedError("TODO 6: EnigmaMachine.set_positions")
+        if not isinstance(letters, str) or len(letters) != 3:
+            raise ValueError("Starting windows must be three letters")
+        normalized = "".join(_uppercase_ascii_letter(letter) for letter in letters)
+        self._left.position = normalized[0]
+        self._middle.position = normalized[1]
+        self._right.position = normalized[2]
 
     def _step_rotors(self):
         """Advance rotors before encrypting a letter, including double-step.
@@ -449,10 +458,13 @@ class EnigmaMachine:
             >>> machine._step_rotors(); machine.positions
             'BFX'
         """
-        # TODO 7: Check middle and right notch states BEFORE movement.
-        # Right moves always; middle moves if right OR middle is at its
-        # notch; left moves if middle is at its notch.
-        raise NotImplementedError("TODO 7: EnigmaMachine._step_rotors")
+        middle_at_notch = self._middle.at_notch
+        right_at_notch = self._right.at_notch
+        if middle_at_notch:
+            self._left.advance()
+        if right_at_notch or middle_at_notch:
+            self._middle.advance()
+        self._right.advance()
 
     def encipher_letter(self, letter):
         """Encrypt one A-Z letter; uppercase input is not required.
@@ -472,10 +484,18 @@ class EnigmaMachine:
             >>> machine.positions  # Stepping happened first: AAA -> AAB.
             'AAB'
         """
-        # TODO 8: Convert to index; step BEFORE electrical traversal;
-        # plugboard -> right/middle/left forward -> reflector ->
-        # left/middle/right backward -> plugboard -> letter.
-        raise NotImplementedError("TODO 8: EnigmaMachine.encipher_letter")
+        if not isinstance(letter, str):
+            raise ValueError("Expected one uppercase letter A-Z")
+        signal = _index(_uppercase_ascii_letter(letter))
+        self._step_rotors()
+        signal = self._plugboard.swap(signal)
+        for rotor in (self._right, self._middle, self._left):
+            signal = rotor.forward(signal)
+        signal = self._reflector.reflect(signal)
+        for rotor in (self._left, self._middle, self._right):
+            signal = rotor.backward(signal)
+        signal = self._plugboard.swap(signal)
+        return ALPHABET[signal]
 
     def process_text(self, message):
         """Encrypt a full message and return uppercase letters only.
@@ -500,9 +520,18 @@ class EnigmaMachine:
             >>> machine.positions  # No letters: no stepping.
             'AAA'
         """
-        # TODO 8: Process uppercase A-Z; drop other characters without
-        # advancing the rotors. Return a ciphertext string.
-        raise NotImplementedError("TODO 8: EnigmaMachine.process_text")
+        if not isinstance(message, str):
+            raise ValueError("Message must be a string")
+        ciphertext = []
+        for original in message:
+            if "A" <= original <= "Z":
+                ch = original
+            elif "a" <= original <= "z":
+                ch = original.upper()
+            else:
+                continue
+            ciphertext.append(self.encipher_letter(ch))
+        return "".join(ciphertext)
 
 
 def make_machine(positions="AAA", pairs=(), order=("I", "II", "III")):
@@ -515,7 +544,7 @@ def make_machine(positions="AAA", pairs=(), order=("I", "II", "III")):
         pairs: Plugboard letter pairs, e.g. ``("AB", "CD")``.
         order: Three distinct rotor names, from left to right.
 
-    Examples (work after the TODOs are completed):
+    Examples:
         >>> machine = make_machine("ADU", order=("I", "II", "III"))
         >>> machine.positions
         'ADU'
@@ -527,9 +556,7 @@ def make_machine(positions="AAA", pairs=(), order=("I", "II", "III")):
         raise ValueError("Order must specify three distinct rotor names")
     if not isinstance(positions, str) or len(positions) != 3:
         raise ValueError("Starting windows must be three letters")
-    positions = positions.upper()
-    for letter in positions:
-        _index(letter)
+    positions = "".join(_uppercase_ascii_letter(letter) for letter in positions)
     rotors = []
     for name, letter in zip(order, positions):
         if name not in ROTOR_SPECS:
@@ -559,3 +586,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

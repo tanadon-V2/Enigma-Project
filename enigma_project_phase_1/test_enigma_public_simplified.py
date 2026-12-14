@@ -6,9 +6,8 @@ Put this file next to enigma_starter_simplified.py and run:
 
     python -m unittest -v test_enigma_public_simplified.py
 
-Tests intentionally import the STUDENT STARTER module, not the instructor
-solution.  Tests will fail (usually with NotImplementedError) until the
-corresponding TODOs in the starter file are completed.
+Tests import the completed student module and cover the public Phase 1
+contracts. They are a useful baseline, not a complete assessment suite.
 
 These are development tests, not a complete assessment test suite.  Students
 should also write their own tests for error handling and unusual inputs.
