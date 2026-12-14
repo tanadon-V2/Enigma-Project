@@ -28,36 +28,95 @@ from enigma_starter_simplified import (
 
 
 def normalize(text: str) -> str:
-    """Uppercase and keep ASCII A-Z only.
+    """Keep ASCII A-Z only and uppercase ASCII lowercase letters.
 
     >>> normalize('Weather report: 06:30!')
     'WEATHERREPORT'
+    >>> normalize('Straße')
+    'STRAE'
     """
     if not isinstance(text, str):
         raise ValueError('Expected text')
-    return ''.join(c for c in text.upper() if c in ALPHABET)
+    return ''.join(c.upper() if 'a' <= c <= 'z' else c
+                   for c in text if 'A' <= c <= 'Z' or 'a' <= c <= 'z')
+
+
+def _letter(value: str, label: str = 'letter') -> str:
+    """Validate one ASCII A-Z letter, accepting lowercase."""
+    if (not isinstance(value, str) or len(value) != 1
+            or not ('A' <= value <= 'Z' or 'a' <= value <= 'z')):
+        raise ValueError(f'Expected one ASCII A-Z {label}')
+    return value.upper()
+
+
+def _positions(value: str) -> str:
+    """Validate three initial rotor windows, accepting lowercase."""
+    if not isinstance(value, str) or len(value) != 3:
+        raise ValueError('Positions must be three ASCII A-Z letters')
+    return ''.join(_letter(c, 'position') for c in value)
+
+
+def _order(value) -> tuple[str, str, str]:
+    """Validate one left-middle-right permutation of rotor I, II and III."""
+    if not isinstance(value, (tuple, list)) or len(value) != 3:
+        raise ValueError('Order must contain three distinct rotor names')
+    result = tuple(value)
+    if (any(not isinstance(name, str) or name not in ROTOR_SPECS for name in result)
+            or len(set(result)) != 3):
+        raise ValueError('Order must contain three distinct rotor names')
+    return result
+
+
+def _orders_arg(orders):
+    """Return a stable list of validated rotor orders."""
+    if orders is None:
+        candidates = list(permutations(ROTOR_SPECS))
+    elif isinstance(orders, str):
+        raise ValueError('Orders must be an iterable of rotor orders')
+    elif (isinstance(orders, (tuple, list)) and len(orders) == 3
+          and all(isinstance(item, str) for item in orders)):
+        candidates = [orders]
+    else:
+        try:
+            candidates = list(orders)
+        except TypeError as exc:
+            raise ValueError('Orders must be an iterable of rotor orders') from exc
+
+    result = []
+    seen = set()
+    for candidate in candidates:
+        checked = _order(candidate)
+        if checked not in seen:
+            result.append(checked)
+            seen.add(checked)
+    return result
 
 
 def crib_alignments(ciphertext: str, crib: str) -> list[int]:
-    """Return zero-based crib offsets without a same-letter collision.
+    """Return zero-based offsets without an Enigma self-encryption collision.
 
     >>> crib_alignments('QAXD', 'AB')
     [0, 2]
     >>> crib_alignments('AXYZ', 'A')
     [1, 2, 3]
+    >>> crib_alignments('ABC', 'LONGER')
+    []
     """
-    # TODO 1: Slide the crib over the ciphertext. Discard every offset
-    # with any plaintext/ciphertext letter collision (Enigma never
-    # enciphers a letter to itself). Return sorted zero-based offsets.
-    raise NotImplementedError('TODO 1: crib_alignments')
+    cipher = normalize(ciphertext)
+    plain = normalize(crib)
+    if not plain:
+        raise ValueError('Crib must contain letters')
+    if len(plain) > len(cipher):
+        return []
+    return [
+        offset
+        for offset in range(len(cipher) - len(plain) + 1)
+        if all(p != c for p, c in zip(plain, cipher[offset:offset + len(plain)]))
+    ]
 
 
 class CribMenu:
-    """A crib aligned against intercepted ciphertext, stored as letter edges.
-
-    Each edge is (absolute_message_index, plaintext_letter, ciphertext_letter).
-    The graph links plaintext and ciphertext letters, but edge labels preserve
-    message position because each position has a DIFFERENT rotor permutation.
+    """An aligned crib stored as immutable, position-labeled letter edges.
 
     >>> m = CribMenu('QAZB', 'HI', 1)
     >>> m.edges
@@ -68,11 +127,17 @@ class CribMenu:
         self._crib = normalize(crib)
         if not self._crib:
             raise ValueError('Crib must contain letters')
-        if not isinstance(offset, int) or offset not in crib_alignments(self._ciphertext, self._crib):
+        if (isinstance(offset, bool) or not isinstance(offset, int)
+                or offset not in crib_alignments(self._ciphertext, self._crib)):
             raise ValueError('Offset out of bounds or self-encryption collision')
         self._offset = offset
-        self._edges = tuple((offset+j, p, c)
-                            for j, (p, c) in enumerate(zip(self._crib, self._ciphertext[offset:offset+len(self._crib)])))
+        self._edges = tuple(
+            (offset + j, p, c)
+            for j, (p, c) in enumerate(
+                zip(self._crib,
+                    self._ciphertext[offset:offset + len(self._crib)])
+            )
+        )
 
     @property
     def offset(self) -> int:
@@ -87,14 +152,19 @@ class CribMenu:
         return self._crib
 
     def degrees(self) -> dict[str, int]:
-        """Count incident edges; a repeated letter may make a useful test letter."""
-        # TODO 2: Return the incident edge count for each letter.
-        raise NotImplementedError('TODO 2: CribMenu.degrees')
+        """Count incident menu edges for each occurring letter."""
+        counts = Counter()
+        for _, plain, cipher in self._edges:
+            counts[plain] += 1
+            counts[cipher] += 1
+        return {letter: counts[letter] for letter in sorted(counts)}
 
     def suggested_test_letter(self) -> str:
-        """Choose a frequently occurring letter in the menu (ties alphabetical)."""
-        # TODO 2: Prefer the highest-degree letter; alphabetically on ties.
-        raise NotImplementedError('TODO 2: suggested_test_letter')
+        """Choose the highest-degree letter, breaking ties alphabetically."""
+        counts = self.degrees()
+        if not counts:
+            raise ValueError('Crib menu has no edges')
+        return min(counts, key=lambda letter: (-counts[letter], letter))
 
 
 def _core_tables(order: tuple[str, str, str], positions: str, last_index: int) -> list[tuple[int, ...]]:
@@ -155,21 +225,61 @@ class BombeSimulator:
     def menu(self, offset: int) -> CribMenu:
         return CribMenu(self._ciphertext, self._crib, offset)
 
-    def search_no_plugboard(self, orders=None, offsets=None, positions=None) -> list[tuple[tuple[str, str, str], str, int]]:
-        """Exhaustive exact search for a DISABLED plugboard.
+    def search_no_plugboard(self, orders=None, offsets=None, positions=None
+                            ) -> list[tuple[tuple[str, str, str], str, int]]:
+        """Return all exact crib matches in the requested search space.
 
-        Returns ALL matches as (order, initial windows, crib offset), sorted
-        in order of exploration. Candidates can be nonunique for short cribs.
-
-        >>> c = make_machine(positions='ABC').process_text('HELLOWORLD')
-        >>> ('I', 'II', 'III'), 'ABC', 0  # doctest: +SKIP
+        Each fresh machine decrypts from message index zero, so rotor stepping
+        before the crib offset is included. With no arguments this explores
+        all six rotor orders, all 26^3 windows and every valid alignment.
         """
-        # TODO 3: Exhaustively try each allowed rotor order, three-letter
-        # starting windows, and valid crib offset using make_machine(...).
-        # Decrypt from index 0, since stepping before the crib still matters.
-        # Return ALL matches as (order_tuple, windows, offset), in exploration
-        # order, not just the first match.
-        raise NotImplementedError('TODO 3: search_no_plugboard')
+        candidate_orders = _orders_arg(orders)
+        valid_offsets = self.alignments()
+        if offsets is None:
+            candidate_offsets = valid_offsets
+        else:
+            if isinstance(offsets, (str, bytes)):
+                raise ValueError('Offsets must be an iterable of integers')
+            try:
+                requested = list(offsets)
+            except TypeError as exc:
+                raise ValueError('Offsets must be an iterable of integers') from exc
+            if any(isinstance(item, bool) or not isinstance(item, int)
+                   for item in requested):
+                raise ValueError('Offsets must be integers')
+            candidate_offsets = [item for item in requested if item in valid_offsets]
+            candidate_offsets = list(dict.fromkeys(candidate_offsets))
+
+        if positions is None:
+            candidate_positions = [
+                ''.join(letters) for letters in product(ALPHABET, repeat=3)
+            ]
+        elif isinstance(positions, str):
+            candidate_positions = [_positions(positions)]
+        else:
+            try:
+                candidate_positions = [_positions(item) for item in positions]
+            except TypeError as exc:
+                raise ValueError('Positions must be an iterable of three-letter windows') from exc
+        if isinstance(candidate_positions, list):
+            candidate_positions = list(dict.fromkeys(candidate_positions))
+
+        matches = []
+        for rotor_order in candidate_orders:
+            seen_positions = set()
+            for windows in candidate_positions:
+                if windows in seen_positions:
+                    continue
+                seen_positions.add(windows)
+                machine = make_machine(
+                    positions=windows, order=rotor_order, pairs=()
+                )
+                decoded = machine.process_text(self._ciphertext)
+                for offset in candidate_offsets:
+                    end = offset + len(self._crib)
+                    if decoded[offset:end] == self._crib:
+                        matches.append((rotor_order, windows, offset))
+        return matches
 
     def propagate(self, menu: CribMenu, order: tuple[str, str, str], positions: str,
                   test_letter: str, guessed_partner: str, max_pairs: int = 10) -> dict:
